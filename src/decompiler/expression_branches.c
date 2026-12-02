@@ -946,8 +946,51 @@ bool attach_dropped_terminals(jd_method *m)
                 continue;
 
             if (block_node->parent != NULL &&
-                block_node->parent->type == JD_NODE_ELSE)
+                block_node->parent->type == JD_NODE_ELSE) {
+                /* The shared join target is already attached as the else
+                 * of another branch that dropped the same block. A basic
+                 * block node is only a range into m->expressions, so clone
+                 * it for this branch instead of leaving the side missing
+                 * (both branches keep executing the shared block). */
+                jd_node *grand = branch->node->parent;
+                if (grand == NULL || grand->children == NULL)
+                    continue;
+                jd_node *anchor = branch->node;
+                while (anchor->parent != grand && anchor->parent != NULL)
+                    anchor = anchor->parent;
+                if (anchor->parent != grand)
+                    continue;
+                int anchor_index = lfind_object(grand->children, anchor);
+                if (anchor_index < 0)
+                    continue;
+
+                jd_node *clone = make_obj_zero(jd_node);
+                clone->type = JD_NODE_BASIC_BLOCK;
+                clone->start_idx = block_node->start_idx;
+                clone->end_idx = block_node->end_idx;
+                clone->node_id = m->nodes->size;
+                clone->children = linit_object();
+                clone->method = m;
+                clone->data = block_node->data;
+                ladd_obj(m->nodes, clone);
+
+                jd_node *clone_else = make_obj_zero(jd_node);
+                clone_else->type = JD_NODE_ELSE;
+                clone_else->children = linit_object();
+                clone_else->method = m;
+                clone_else->node_id = m->nodes->size;
+                clone_else->start_idx = dropped->ub->nblock->start_idx;
+                clone_else->end_idx = dropped->ub->nblock->end_idx;
+                ladd_obj(m->nodes, clone_else);
+
+                ladd_obj_at(grand->children, clone_else,
+                            (size_t) anchor_index + 1);
+                clone_else->parent = grand;
+                ladd_obj(clone_else->children, clone);
+                clone->parent = clone_else;
+                attached = true;
                 continue;
+            }
 
             jd_node *grand = branch->node->parent;
             if (grand == NULL || grand->children == NULL)
